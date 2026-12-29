@@ -34,7 +34,7 @@
 #define Y_CHIPS (Y_AUTO_OFF + 38)
 #define Y_NOTE (Y_CHIPS + 60)
 #define Y_QR 692
-#define QR_SCALE 6
+#define QR_SCALE 7
 #define CONTENT_HEIGHT (Y_QR + (INFO_QR_SIZE + 8) * QR_SCALE + 80)
 
 #define CHIP_WIDTH 72

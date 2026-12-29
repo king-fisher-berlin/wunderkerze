@@ -28,7 +28,7 @@ Lautstärke immer 85 %.
 ![Info-Fenster: Anfang, Auswahl, QR-Code, mittlerer Akkustand](docs/info-fenster.png)
 
 Zeigt Akkustand (grün über 50 %, gelb ab 20 %, darunter rot; ⚡ bei angeschlossenem Kabel),
-Bedienhilfe und Repo-Link mit QR-Code; der Inhalt lässt sich scrollen. Die Wunderkerze hält
+Bedienhilfe, Repo-Link und einen QR-Code zu <https://bartos.de/wunderkerze/>; der Inhalt lässt sich scrollen. Die Wunderkerze hält
 so lange an.
 
 **Automatisch ausschalten:** nie, 1, 5 (Vorgabe), 15 oder 30 Minuten ohne Benutzung. Als

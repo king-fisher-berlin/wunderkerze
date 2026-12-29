@@ -21,5 +21,5 @@ typedef struct {
 
 extern const info_font_t info_font_text, info_font_bold, info_font_title;
 
-#define INFO_QR_SIZE 29
+#define INFO_QR_SIZE 25
 extern const uint32_t info_qr[INFO_QR_SIZE];

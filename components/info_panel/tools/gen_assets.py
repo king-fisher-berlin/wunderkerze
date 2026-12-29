@@ -13,7 +13,8 @@ import segno
 from PIL import Image, ImageDraw, ImageFont
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "assets.c"
-URL = "https://github.com/king-fisher-berlin/wunderkerze"
+URL = "https://bartos.de/wunderkerze/"
+QR_SIZE = 25  # INFO_QR_SIZE in info_assets.h
 FONTS = [
     ("info_font_text", "DejaVuSans.ttf", 21),
     ("info_font_bold", "DejaVuSans-Bold.ttf", 21),
@@ -56,10 +57,10 @@ def main():
     for name, ttf, size in FONTS:
         emit_font(out, name, fonts / ttf, size)
     rows = [list(r) for r in segno.make(URL, error="l", micro=False, boost_error=False).matrix]
-    assert len(rows) == 29
+    assert len(rows) == QR_SIZE
     out.append(f"/* {URL}; most significant bit on the left. */")
     out.append("const uint32_t info_qr[INFO_QR_SIZE] = {")
-    out += [f"    0x{sum(bit << (28 - i) for i, bit in enumerate(r)):08x}," for r in rows]
+    out += [f"    0x{sum(bit << (QR_SIZE - 1 - i) for i, bit in enumerate(r)):08x}," for r in rows]
     out.append("};\n")
     OUT.write_text("\n".join(out))
 
