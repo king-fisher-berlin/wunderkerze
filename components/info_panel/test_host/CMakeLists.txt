@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(info_panel_test_host C)
+set(CMAKE_C_STANDARD 11)
+add_executable(info_panel_demo demo.c ../info_panel.c ../assets.c)
+target_include_directories(info_panel_demo PRIVATE ../include ../priv)
+target_compile_options(info_panel_demo PRIVATE -O2 -g -Wall -Wextra -fsanitize=address,undefined)
+target_link_options(info_panel_demo PRIVATE -fsanitize=address,undefined)

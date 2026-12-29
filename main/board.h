@@ -27,6 +27,7 @@
 #define BOARD_I2C_HZ 400000
 
 #define BOARD_QMI8658_ADDR 0x6B
+#define BOARD_AXP2101_ADDR 0x34
 
 /* ES8311 codec and NS4150B speaker amplifier. */
 #define BOARD_I2S_PORT I2S_NUM_0
