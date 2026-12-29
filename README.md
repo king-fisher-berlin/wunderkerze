@@ -81,8 +81,6 @@ Stellschrauben: `SPARKLER_BURN_S` in `sparkler.h`, Funkenzahl, Tempo und Lebensd
 | Power AXP2101 | I2C 0x34; meldet auch die obere Taste (PWR) |
 | BOOT (untere Taste) | GPIO0, aktiv low |
 
-Display- und IMU-Treiber stammen aus
-[mosaico-astro](https://github.com/king-fisher-berlin/mosaico-astro), die Pins aus dem
-Waveshare-BSP `esp32_s3_touch_amoled_1_75c` 3.0.1.
+Die Pins stammen aus dem Waveshare-BSP `esp32_s3_touch_amoled_1_75c` 3.0.1.
 
 Lizenz: Apache-2.0; Schrift DejaVu Sans siehe `components/info_panel/FONT_LICENSE`
