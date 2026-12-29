@@ -1,0 +1,5 @@
+# The strip renderer runs on both cores all the time; keep it out of the flash cache.
+[mapping:sparkler]
+archive: libsparkler.a
+entries:
+    sparkler_render (noflash)

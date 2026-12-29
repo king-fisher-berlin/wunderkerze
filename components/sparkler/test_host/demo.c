@@ -138,7 +138,26 @@ int main(int argc, char **argv)
     shot(dir, "13_paused_muted");
     sparkler_show_volume(&s, 0, false, 0);
     sparkler_tap(&s);
-    check(!s.paused && s.phase == SPARKLER_IGNITING && s.head_z == COAT_TOP, "next tap restarts");
+    step(0, 60, 0);
+    check(!s.paused && s.phase_time == held && sparkler_intensity(&s) > 0, "next tap resumes at the same point");
+    const float before = s.view.head_y;
+    sparkler_zoom_by(&s, 2.0f);
+    step(0, 90, 0);
+    const float zoomed = s.view.head_y;
+    shot(dir, "14_zoom_in_90");
+    sparkler_zoom_by(&s, 100.0f);
+    check(s.zoom == SPARKLER_ZOOM_MAX, "zoom in is limited");
+    step(0, 45, 0);
+    shot(dir, "15_zoom_max_45");
+    step(0, 0, 0);
+    shot(dir, "16_zoom_max_flat");
+    sparkler_zoom_by(&s, 0.0001f);
+    check(s.zoom == SPARKLER_ZOOM_MIN, "zoom out is limited");
+    step(0, 90, 0);
+    shot(dir, "17_zoom_min_90");
+    check(zoomed > 0 && zoomed < 233 && before > 0, "burning point stays visible when zoomed");
+    sparkler_restart(&s);
+    check(s.phase == SPARKLER_IGNITING && s.head_z == COAT_TOP && s.zoom == 1.0f, "restart resets the zoom");
     run(5.0f, 0, 0);
     run(3.0f, 45, 0);
     shot(dir, "06_burning_45");
@@ -162,8 +181,9 @@ int main(int argc, char **argv)
     run(5.0f, 90, 0);
     shot(dir, "11_spent_90");
     check(s.phase == SPARKLER_SPENT && s.spark_count == 0 && sparkler_intensity(&s) == 0, "burnt out");
+    sparkler_zoom_by(&s, 1.5f);
     sparkler_tap(&s);
-    check(s.phase == SPARKLER_IGNITING && s.head_z == COAT_TOP, "tap restarts a spent sparkler");
+    check(s.phase == SPARKLER_IGNITING && s.head_z == COAT_TOP && s.zoom == 1.0f, "tap restarts a spent sparkler");
     for (t = 0; s.phase != SPARKLER_SPENT && t < 60; t += DT) {
         step(DT, 0, 0);
     }

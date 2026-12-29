@@ -65,10 +65,16 @@ static void set_phase(sparkler_t *s, sparkler_phase_t phase)
     s->phase_time = 0.0f;
 }
 
+void sparkler_zoom_by(sparkler_t *s, float factor)
+{
+    s->zoom = fminf(fmaxf(s->zoom * factor, SPARKLER_ZOOM_MIN), SPARKLER_ZOOM_MAX);
+}
+
 static void make_fresh(sparkler_t *s)
 {
     set_phase(s, SPARKLER_FRESH);
     s->paused = false;
+    s->zoom = 1.0f;
     s->head_z = COAT_TOP;
     s->spark_count = 0;
     s->line_count = 0;
@@ -94,10 +100,17 @@ void sparkler_init(sparkler_t *s, uint32_t seed)
 
 void sparkler_tap(sparkler_t *s)
 {
-    if (!s->paused && (s->phase == SPARKLER_IGNITING || s->phase == SPARKLER_BURNING)) {
-        s->paused = true;
-        return;
+    if (s->phase == SPARKLER_FRESH) {
+        set_phase(s, SPARKLER_IGNITING);
+    } else if (s->phase == SPARKLER_SPENT) {
+        sparkler_restart(s);
+    } else {
+        s->paused = !s->paused;
     }
+}
+
+void sparkler_restart(sparkler_t *s)
+{
     make_fresh(s);
     set_phase(s, SPARKLER_IGNITING);
 }
@@ -260,19 +273,23 @@ static void set_axes(sparkler_view_t *v, const float right[3], const float top[3
 
 static bool project(const sparkler_view_t *v, const float p[3], float *x, float *y, float *scale)
 {
-    const float depth = CAMERA_DISTANCE - dot3(p, v->out);
+    const float q[3] = { p[0], p[1], p[2] - v->focus_z };
+    const float depth = CAMERA_DISTANCE - dot3(q, v->out);
     if (depth < NEAR_PLANE) {
         return false;
     }
-    *scale = CAMERA_DISTANCE / depth;
-    *x = SPARKLER_SIZE * 0.5f + dot3(p, v->right) * *scale;
-    *y = SPARKLER_SIZE * 0.5f - dot3(p, v->top) * *scale;
+    *scale = CAMERA_DISTANCE * v->zoom / depth;
+    *x = SPARKLER_SIZE * 0.5f + dot3(q, v->right) * *scale;
+    *y = SPARKLER_SIZE * 0.5f - dot3(q, v->top) * *scale;
     return true;
 }
 
 static void build_view(sparkler_t *s)
 {
     sparkler_view_t *v = &s->view;
+    v->zoom = s->zoom;
+    /* Zooming in keeps the burning point where it is on the screen. */
+    v->focus_z = s->zoom > 1.0f ? s->head_z * (1.0f - 1.0f / s->zoom) : 0.0f;
     static const float LIGHT[3] = { -0.42f, 0.22f, 0.88f };     /* Right, top, out. */
     float half_len = 0.0f;
     for (int i = 0; i < 3; i++) {
@@ -281,6 +298,7 @@ static void build_view(sparkler_t *s)
         v->half[i] = v->light[i] + v->out[i];
         half_len += v->half[i] * v->half[i];
     }
+    v->cam[2] += v->focus_z;
     half_len = sqrtf(half_len);
     for (int i = 0; i < 3; i++) {
         v->half[i] /= half_len;
@@ -328,7 +346,7 @@ static void build_lines(sparkler_t *s)
         l->rgb[1] = (uint16_t)(bright * (0.28f + 0.62f * heat));
         l->rgb[2] = (uint16_t)(bright * (0.03f + 0.72f * heat * heat));
         const float width = (p->child ? 0.85f : 1.15f) * scale;
-        l->width = width < 0.75f ? 0.75f : width > 2.6f ? 2.6f : width;
+        l->width = width < 0.75f ? 0.75f : width > 3.5f ? 3.5f : width;
         const float margin = 2.0f * l->width + 1.0f;
         const float lo = fminf(l->y0, l->y1) - margin, hi = fmaxf(l->y0, l->y1) + margin;
         const float left = fminf(l->x0, l->x1) - margin, right = fmaxf(l->x0, l->x1) + margin;

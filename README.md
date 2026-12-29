@@ -11,8 +11,10 @@ dreht sie sich dreidimensional mit, bei 90° sieht man sie von der Seite. Sie br
 
 | Aktion | Wirkung |
 | --- | --- |
-| Tippen | anzünden → anhalten → neu anzünden (auch nach dem Abbrennen) |
+| Tippen | anzünden, danach anhalten/fortsetzen; nach dem Abbrennen neu anzünden |
+| Doppelt tippen | neu starten, Zoom zurückgesetzt |
 | Nach oben/unten wischen | lauter/leiser (hebt die Stummschaltung auf) |
+| Nach rechts/links wischen | vergrößern/verkleinern (0,5- bis 2,5-fach) |
 | Untere Taste (BOOT) | stumm/laut |
 | Obere Taste (PWR) lang | ausschalten (macht der AXP2101 selbst) |
 
@@ -57,7 +59,7 @@ Stellschrauben: `SPARKLER_BURN_S` in `sparkler.h`, Funkenzahl, Tempo und Lebensd
 | Funktion | Anschluss |
 | --- | --- |
 | LCD CO5300, QSPI | CS 12, CLK 38, D0–D3 4/5/6/7, RST 1, Spalten-Offset 6 |
-| Touch CST9217 | I2C, RST 2, INT 11 (180° gedreht) |
+| Touch CST9217 | I2C, RST 2, INT 11 (Koordinaten wie das Bild, nicht gespiegelt) |
 | IMU QMI8658 | I2C 0x6B |
 | Codec ES8311 | I2C, MCLK 16, BCLK 9, WS 45, DOUT 8, Verstärker 46 |
 | I2C | SDA 15, SCL 14 |

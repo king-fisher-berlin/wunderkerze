@@ -115,6 +115,7 @@ static void shade(const sparkler_t *s, material_t material, const float p[3], co
 typedef struct {
     float rgb[3];
     float clear;
+    float inside;                       /* World distance from the outline of the last hit. */
 } pixel_t;
 
 static inline void put_behind(pixel_t *px, const float color[3], float coverage)
@@ -127,12 +128,14 @@ static inline void put_behind(pixel_t *px, const float color[3], float coverage)
 }
 
 /* Intersect the view ray cam + t * d with one capped cylinder around the z axis
- * and put it behind what px already holds. The pixel footprint at t is t world units. */
+ * and put it behind what px already holds. The pixel footprint at t is t / zoom world units. */
 static void cast_segment(const sparkler_t *s, const segment_t *seg, const float d[3], float a, float b, float miss,
                          pixel_t *px)
 {
     const float r = seg->radius;
-    if (miss > r + 1.0f) {
+    const float zoom = s->view.zoom;
+    const float edge = 1.0f / zoom;     /* World size of a pixel, roughly. */
+    if (miss > r + edge) {
         return;                         /* The ray never comes that close to the axis. */
     }
     const float *cam = s->view.cam;
@@ -145,9 +148,9 @@ static void cast_segment(const sparkler_t *s, const segment_t *seg, const float 
         const float t = fall > 1e-3f ? drop * fast_inv(fall) : 0.0f;
         const float x = cam[0] + t * d[0], y = cam[1] + t * d[1];
         const float rho2 = x * x + y * y;
-        if (t > 0.0f && rho2 < (r + 1.0f) * (r + 1.0f)) {
+        if (t > 0.0f && rho2 < (r + edge) * (r + edge)) {
             const float rho = rho2 > 1e-6f ? rho2 * fast_inv_sqrt(rho2) : 0.0f;
-            const float coverage = clamp01((r - rho) * fast_inv(t) + 0.5f);
+            const float coverage = clamp01((r - rho) * zoom * fast_inv(t) + 0.5f);
             if (coverage > 0.0f) {
                 /* Domed end: the normal leans outwards near the rim. */
                 const float lean = 0.9f * rho * seg->inv_r2;
@@ -156,6 +159,7 @@ static void cast_segment(const sparkler_t *s, const segment_t *seg, const float 
                 const float n[3] = { x * lean * inv, y * lean * inv, from_above ? inv : -inv };
                 shade(s, seg->material, p, n, color);
                 put_behind(px, color, coverage);
+                px->inside = r - miss;
                 if (px->clear < OPAQUE) {
                     return;
                 }
@@ -170,10 +174,10 @@ static void cast_segment(const sparkler_t *s, const segment_t *seg, const float 
     const float root = disc > 1e-3f ? disc * fast_inv_sqrt(disc) : 0.0f;
     const float t = (-b - root) * fast_inv(a);
     const float z = cam[2] + t * d[2];
-    if (t <= 0.0f || z < seg->z0 - 1.5f || z > seg->z1 + 1.5f) {
+    if (t <= 0.0f || z < seg->z0 - 1.5f * edge || z > seg->z1 + 1.5f * edge) {
         return;
     }
-    const float coverage = clamp01((r - miss) * fast_inv(t) + 0.5f);
+    const float coverage = clamp01((r - miss) * zoom * fast_inv(t) + 0.5f);
     if (coverage > 0.0f) {
         const float x = cam[0] + t * d[0], y = cam[1] + t * d[1];
         const float inv = fast_inv_sqrt(x * x + y * y);
@@ -181,6 +185,7 @@ static void cast_segment(const sparkler_t *s, const segment_t *seg, const float 
         const float n[3] = { x * inv, y * inv, 0.0f };
         shade(s, seg->material, p, n, color);
         put_behind(px, color, coverage);
+        px->inside = r - miss;
     }
 }
 
@@ -203,12 +208,20 @@ static void render_body(const strip_t *strip)
                                              1.0f / (RESIDUE_RADIUS * RESIDUE_RADIUS) };
     }
     const bool from_above = v->out[2] >= 0.0f;
+    const bool coarse = v->zoom > 1.25f;    /* Neighbours inside the body share one ray. */
+    /* Coarse mode: opaque colours of the even row above, for the odd row below. */
+    struct {
+        uint16_t rgb[3];
+        bool opaque;
+    } above[SPARKLER_SIZE];
 
     /* Projected axis, for the touched span of each row. */
-    const float s0 = CAMERA_DISTANCE / (CAMERA_DISTANCE - WIRE_BOTTOM * v->out[2]);
-    const float s1 = CAMERA_DISTANCE / (CAMERA_DISTANCE - COAT_TOP * v->out[2]);
-    float xa = CENTER + WIRE_BOTTOM * v->right[2] * s0, ya = CENTER - WIRE_BOTTOM * v->top[2] * s0;
-    float xb = CENTER + COAT_TOP * v->right[2] * s1, yb = CENTER - COAT_TOP * v->top[2] * s1;
+    const float bottom = WIRE_BOTTOM - v->focus_z, tip = COAT_TOP - v->focus_z;
+    const float s0 = CAMERA_DISTANCE * v->zoom / (CAMERA_DISTANCE - bottom * v->out[2]);
+    const float s1 = CAMERA_DISTANCE * v->zoom / (CAMERA_DISTANCE - tip * v->out[2]);
+    const float edge = 1.0f / v->zoom;
+    float xa = CENTER + bottom * v->right[2] * s0, ya = CENTER - bottom * v->top[2] * s0;
+    float xb = CENTER + tip * v->right[2] * s1, yb = CENTER - tip * v->top[2] * s1;
     if (ya > yb) {
         float t = ya;
         ya = yb;
@@ -219,7 +232,11 @@ static void render_body(const strip_t *strip)
     }
     const float reach = COAT_RADIUS * fmaxf(s0, s1) + 2.0f;
 
+    if (coarse) {
+        memset(above, 0, sizeof(above));
+    }
     for (int row = 0; row < strip->rows; row++) {
+        const bool reuse = coarse && (row & 1) != 0;
         const float y = (float)(strip->y0 + row) + 0.5f;
         if (y < ya - reach || y > yb + reach) {
             continue;
@@ -237,25 +254,50 @@ static void render_body(const strip_t *strip)
             touch(strip, row, x0, x1);
         }
         const float sx = (float)x0 + 0.5f - CENTER;
+        const float dx[3] = { v->right[0] * edge, v->right[1] * edge, v->right[2] * edge };
         float d[3];
         for (int i = 0; i < 3; i++) {
-            d[i] = sx * v->right[i] + sy * v->top[i] - CAMERA_DISTANCE * v->out[i];
+            d[i] = (sx * v->right[i] + sy * v->top[i]) * edge - CAMERA_DISTANCE * v->out[i];
         }
-        for (int x = x0; x <= x1; x++, d[0] += v->right[0], d[1] += v->right[1], d[2] += v->right[2]) {
+        if (coarse && !reuse) {
+            memset(above, 0, sizeof(above));
+        }
+        for (int x = x0; x <= x1; x++, d[0] += dx[0], d[1] += dx[1], d[2] += dx[2]) {
+            /* Only well inside the outline, so that edges stay exact. */
+            if (reuse && above[x].opaque && x >= x0 + 3 && x + 3 <= x1 && above[x - 3].opaque && above[x + 3].opaque) {
+                add_pixel(&strip->accum[(row * SPARKLER_SIZE + x) * 4], above[x].rgb[0], above[x].rgb[1],
+                          above[x].rgb[2]);
+                continue;
+            }
             const float a = d[0] * d[0] + d[1] * d[1];
             const float cross = v->cam[0] * d[1] - v->cam[1] * d[0];
-            if (cross * cross > (COAT_RADIUS + 1.0f) * (COAT_RADIUS + 1.0f) * a) {
+            if (cross * cross > (COAT_RADIUS + edge) * (COAT_RADIUS + edge) * a) {
                 continue;               /* The ray passes beside the sparkler. */
             }
             const float b = v->cam[0] * d[0] + v->cam[1] * d[1];
             const float miss = a > 1e-3f ? fabsf(cross) * fast_inv_sqrt(a) : 0.0f;
-            pixel_t px = { { 0.0f, 0.0f, 0.0f }, 1.0f };
+            pixel_t px = { { 0.0f, 0.0f, 0.0f }, 1.0f, 0.0f };
             for (int i = 0; i < count && px.clear >= OPAQUE; i++) {
                 cast_segment(s, &segments[from_above ? count - 1 - i : i], d, a, b, miss, &px);
             }
             if (px.clear < 1.0f) {
-                add_pixel(&strip->accum[(row * SPARKLER_SIZE + x) * 4], (uint32_t)(px.rgb[0] * UNIT),
-                          (uint32_t)(px.rgb[1] * UNIT), (uint32_t)(px.rgb[2] * UNIT));
+                const uint32_t red = (uint32_t)(px.rgb[0] * UNIT), green = (uint32_t)(px.rgb[1] * UNIT);
+                const uint32_t blue = (uint32_t)(px.rgb[2] * UNIT);
+                uint16_t *out = &strip->accum[(row * SPARKLER_SIZE + x) * 4];
+                add_pixel(out, red, green, blue);
+                if (coarse && px.clear < OPAQUE && px.inside > 2.0f * edge && x < x1) {
+                    if (!reuse) {
+                        above[x].rgb[0] = above[x + 1].rgb[0] = (uint16_t)red;
+                        above[x].rgb[1] = above[x + 1].rgb[1] = (uint16_t)green;
+                        above[x].rgb[2] = above[x + 1].rgb[2] = (uint16_t)blue;
+                        above[x].opaque = above[x + 1].opaque = true;
+                    }
+                    add_pixel(out + 4, red, green, blue);
+                    x++;
+                    d[0] += dx[0];
+                    d[1] += dx[1];
+                    d[2] += dx[2];
+                }
             }
         }
     }
@@ -342,12 +384,17 @@ static void render_glow(const strip_t *strip)
     }
 }
 
-/* amount: 0..256 */
-static inline void plot(const strip_t *strip, int x, int y, const uint16_t rgb[3], uint32_t amount)
+/* Streak colours are scaled by 0..STREAK_FULL / 64, so that red and green fit
+ * into one 32 bit product without carrying into each other. */
+#define STREAK_FULL 58
+
+/* px holds far less than 0x8000 plus one streak unless it is long overexposed. */
+static inline void plot(word_t *px, uint32_t rg, uint32_t b, uint32_t amount)
 {
-    if (x >= 0 && x < SPARKLER_SIZE) {
-        add_pixel(&strip->accum[((y - strip->y0) * SPARKLER_SIZE + x) * 4], (rgb[0] * amount) >> 8,
-                  (rgb[1] * amount) >> 8, (rgb[2] * amount) >> 8);
+    const uint32_t old_rg = px[0], old_b = px[1];
+    if (((old_rg | old_b) & 0x80008000u) == 0) {
+        px[0] = old_rg + ((rg * amount) >> 6 & 0x03FF03FFu);
+        px[1] = old_b + ((b * amount) >> 6);
     }
 }
 
@@ -360,6 +407,7 @@ static void render_line(const strip_t *strip, const sparkler_line_t *l)
     for (int y = first; y <= last; y++) {
         touch(strip, y - strip->y0, l->left, l->right);
     }
+    const uint32_t rg = l->rgb[0] | (uint32_t)l->rgb[1] << 16, blue = l->rgb[2];
     const float dx = l->x1 - l->x0, dy = l->y1 - l->y0;
     const bool steep = fabsf(dy) > fabsf(dx);
     const float major = steep ? dy : dx;
@@ -386,18 +434,26 @@ static void render_line(const strip_t *strip, const sparkler_line_t *l)
                 hi = fminf(hi, fmaxf(e0, e1));
             }
         }
+        /* Across the streak in fixed point: distances Q8, amounts Q16. */
+        const int w_q8 = (int)(w * 256.0f);
+        const int c_min = steep ? 0 : strip->y0, c_max = steep ? SPARKLER_SIZE - 1 : y_end - 1;
+        const int pitch = steep ? 2 : 2 * SPARKLER_SIZE;    /* Words between neighbours across. */
+        word_t *base = (word_t *)strip->accum - strip->y0 * 2 * SPARKLER_SIZE;
         for (int i = ceil_int(lo - 0.5f); (float)i + 0.5f <= hi; i++) {
             const float along = (float)i + 0.5f - m0;
             const float t = along * inv_major;
-            const float c = c0 + along * slope - 0.5f;
-            const float level = 256.0f * t * (1.6f - 0.6f * t);
-            for (int j = ceil_int(c - w); (float)j < c + w; j++) {
-                const int y = steep ? i : j;
-                if (y >= strip->y0 && y < y_end) {
-                    const int amount = (int)(level * (1.0f - fabsf((float)j - c) * inv_w));
-                    if (amount > 0) {
-                        plot(strip, steep ? j : i, y, l->rgb, (uint32_t)amount);
-                    }
+            const int c_q8 = (int)((c0 + along * slope - 0.5f) * 256.0f);
+            const float level = STREAK_FULL * 65536.0f * t * (1.6f - 0.6f * t);
+            const int peak = (int)level, drop = (int)(level * inv_w * (1.0f / 256.0f));
+            int j = (c_q8 - w_q8 + 255) >> 8, end = (c_q8 + w_q8) >> 8;
+            j = j > c_min ? j : c_min;
+            end = end < c_max ? end : c_max;
+            word_t *px = base + (steep ? i * 2 * SPARKLER_SIZE + j * 2 : j * 2 * SPARKLER_SIZE + i * 2);
+            for (; j <= end; j++, px += pitch) {
+                const int off = (j << 8) - c_q8;
+                const int amount = (peak - (off < 0 ? -off : off) * drop) >> 16;
+                if (amount > 0) {
+                    plot(px, rg, blue, (uint32_t)amount);
                 }
             }
         }
@@ -411,8 +467,9 @@ static void render_line(const strip_t *strip, const sparkler_line_t *l)
         for (int x = ceil_int(hx - r); (float)x <= hx + r; x++) {
             const float ex = (float)x - hx, ey = (float)y - hy;
             const float q = 1.0f - (ex * ex + ey * ey) * inv_r2;
-            if (q > 0.0f) {
-                plot(strip, x, y, l->rgb, (uint32_t)(154.0f * q * q));
+            if (q > 0.0f && x >= 0 && x < SPARKLER_SIZE) {
+                plot((word_t *)&strip->accum[((y - strip->y0) * SPARKLER_SIZE + x) * 4], rg, blue,
+                     (uint32_t)(0.6f * STREAK_FULL * q * q));
             }
         }
     }

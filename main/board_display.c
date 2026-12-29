@@ -158,7 +158,6 @@ esp_err_t board_touch_init(void)
         .rst_gpio_num = BOARD_TOUCH_RST,
         .int_gpio_num = BOARD_TOUCH_INT,
         .levels = { .reset = 0, .interrupt = 0 },
-        .flags = { .mirror_x = 1, .mirror_y = 1 },  /* Mounted rotated by 180 degrees. */
     };
     return esp_lcd_touch_new_i2c_cst9217(io, &config, &m.touch);
 }

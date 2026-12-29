@@ -4,10 +4,11 @@
  * render (core 1)  simulation, then strips together with
  * helper (core 0)  a second strip renderer
  * audio  (core 0)  crackle synthesis while the sparkler burns
- * input  (core 0)  taps, volume swipes and the mute button
+ * input  (core 0)  taps, volume and zoom swipes, mute button
  * imu    (any)     orientation filter (board_imu.c)
  */
 
+#include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 
@@ -32,12 +33,17 @@ _Static_assert(BOARD_LCD_SIZE == SPARKLER_SIZE, "renderer and panel size differ"
 #define STRIP_ROWS 16
 #define STRIPS ((SPARKLER_SIZE + STRIP_ROWS - 1) / STRIP_ROWS)
 #define MAX_STEP_S 0.05f
+#define RENDER_STACK 12288              /* The renderer keeps about 6 KB of row tables there. */
 #define AUDIO_CHUNK 256
 #define AUDIO_TAIL_CHUNKS 40            /* Lets the last crackles and the DMA queue run out. */
-#define INPUT_PERIOD_MS 15
-#define RELEASE_SAMPLES 3               /* Bridges single missed touch reports. */
-#define SWIPE_START_PX 28               /* Below that a touch is a tap. */
-#define SWIPE_FULL_PX 300               /* Finger travel for 0..100 %. */
+#define INPUT_PERIOD_MS 8
+#define RELEASE_US (70 * 1000)          /* Bridges gaps between touch reports. */
+#define SWIPE_START_PX 18               /* Below that a touch is a tap. */
+#define TAP_MAX_US (600 * 1000)
+#define TAP_AFTER_SWIPE_US (250 * 1000) /* A finger still bouncing after a swipe is no tap. */
+#define DOUBLE_TAP_US (400 * 1000)
+#define VOLUME_FULL_PX 300              /* Finger travel for 0..100 %. */
+#define ZOOM_DOUBLE_PX 180.0f           /* Finger travel for twice the size. */
 #define VOLUME_START 85
 #define VOLUME_SHOW_US (1500 * 1000)
 #define VOLUME_FADE_US (300 * 1000)
@@ -48,7 +54,8 @@ static struct {
     sparkler_t *sparkler;               /* Written by render only, between frames. */
     uint16_t *accum[2];                 /* One per rendering core. */
     atomic_int next_strip;
-    atomic_bool tapped;
+    atomic_bool tapped, restart;        /* Input -> render. */
+    atomic_int zoom_px;                 /* Pending horizontal finger travel. */
     atomic_int volume;                  /* 0..100, input -> audio, render. */
     atomic_bool muted;
     atomic_bool volume_touched;         /* Show the volume bar. */
@@ -112,6 +119,15 @@ static void render_task(void *arg)
             sparkler_tap(app.sparkler);
             ESP_LOGI(TAG, "tap -> %s", sparkler_phase_name(app.sparkler));
         }
+        if (atomic_exchange(&app.restart, false)) {
+            sparkler_restart(app.sparkler);
+            atomic_store(&app.zoom_px, 0);
+            ESP_LOGI(TAG, "restart");
+        }
+        const int zoom_px = atomic_exchange(&app.zoom_px, 0);
+        if (zoom_px != 0) {
+            sparkler_zoom_by(app.sparkler, exp2f((float)zoom_px / ZOOM_DOUBLE_PX));
+        }
         if (atomic_exchange(&app.volume_touched, false)) {
             volume_until = now + VOLUME_SHOW_US;
         }
@@ -129,9 +145,9 @@ static void render_task(void *arg)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         frames++;
         if (now - status >= STATUS_PERIOD_US) {
-            ESP_LOGI(TAG, "%s, %.1f fps, volume %d%s, up=(%.2f %.2f %.2f), heap %u",
+            ESP_LOGI(TAG, "%s, %.1f fps, zoom %.2f, volume %d%s, up=(%.2f %.2f %.2f), heap %u",
                      sparkler_phase_name(app.sparkler),
-                     frames * 1e6 / (double)(now - status), atomic_load(&app.volume),
+                     frames * 1e6 / (double)(now - status), app.sparkler->zoom, atomic_load(&app.volume),
                      atomic_load(&app.muted) ? " (muted)" : "", o.x[2], o.y[2], o.z[2],
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
             frames = 0;
@@ -171,35 +187,68 @@ static void audio_task(void *arg)
     }
 }
 
+typedef enum { TOUCH_TAP, TOUCH_VOLUME, TOUCH_ZOOM } gesture_t;
+
+/* The first tap acts at once; a second one shortly after it restarts. */
+static void on_tap(int64_t now)
+{
+    static int64_t last_tap = -DOUBLE_TAP_US;
+    if (now - last_tap < DOUBLE_TAP_US) {
+        last_tap = -DOUBLE_TAP_US;
+        atomic_store(&app.restart, true);
+    } else {
+        last_tap = now;
+        atomic_store(&app.tapped, true);
+    }
+}
+
 static void read_touch(void)
 {
-    static bool down, swiping;
-    static int misses, start_y, start_volume;
+    static bool down;
+    static gesture_t gesture;
+    static int start_x, start_y, last_x, start_volume;
+    static int64_t down_at, seen_at, swiped_at = -TAP_AFTER_SWIPE_US;
+    const int64_t now = esp_timer_get_time();
     int x, y;
     if (!board_touch_read(&x, &y)) {
-        if (down && ++misses >= RELEASE_SAMPLES) {
+        if (down && now - seen_at >= RELEASE_US) {
             down = false;
-            if (!swiping) {
-                atomic_store(&app.tapped, true);
+            ESP_LOGI(TAG, "touch: %s, %d ms", gesture == TOUCH_TAP ? "tap" : gesture == TOUCH_ZOOM ? "zoom" : "volume",
+                     (int)((seen_at - down_at) / 1000));
+            if (gesture != TOUCH_TAP) {
+                swiped_at = seen_at;
+            } else if (seen_at - down_at < TAP_MAX_US && down_at - swiped_at > TAP_AFTER_SWIPE_US) {
+                on_tap(down_at);
             }
         }
         return;
     }
-    misses = 0;
+    seen_at = now;
     if (!down) {
         down = true;
-        swiping = false;
+        gesture = TOUCH_TAP;
+        down_at = now;
+        start_x = x;
         start_y = y;
-    } else if (!swiping && abs(y - start_y) >= SWIPE_START_PX) {
-        swiping = true;
+    }
+    const int dx = abs(x - start_x), dy = abs(y - start_y);
+    if (gesture == TOUCH_TAP && (dx >= SWIPE_START_PX || dy >= SWIPE_START_PX)) {
+        /* The first clear movement decides; the value starts moving from here. */
+        gesture = dx > dy ? TOUCH_ZOOM : TOUCH_VOLUME;
+        last_x = x;
         start_y = y;
         start_volume = atomic_load(&app.volume);
-        atomic_store(&app.muted, false);
+        if (gesture == TOUCH_VOLUME) {
+            atomic_store(&app.muted, false);
+        }
     }
-    if (swiping) {
-        const int volume = start_volume + (start_y - y) * 100 / SWIPE_FULL_PX;
+    if (gesture == TOUCH_VOLUME) {
+        const int volume = start_volume + (start_y - y) * 100 / VOLUME_FULL_PX;
         atomic_store(&app.volume, volume < 0 ? 0 : volume > 100 ? 100 : volume);
         atomic_store(&app.volume_touched, true);
+    } else if (gesture == TOUCH_ZOOM) {
+        atomic_fetch_add(&app.zoom_px, x - last_x);
+        last_x = x;
     }
 }
 
@@ -270,6 +319,6 @@ void app_main(void)
 #if CONFIG_WUNDERKERZE_AUTOSTART
     atomic_store(&app.tapped, true);
 #endif
-    start_task(helper_task, "helper", 4096, 3, &app.helper, 0);
-    start_task(render_task, "render", 6144, 3, &app.render, 1);
+    start_task(helper_task, "helper", RENDER_STACK, 3, &app.helper, 0);
+    start_task(render_task, "render", RENDER_STACK, 3, &app.render, 1);
 }

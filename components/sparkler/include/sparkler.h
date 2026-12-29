@@ -12,6 +12,9 @@
 #define SPARKLER_SIZE 466               /**< Square frame, visible as a circle. */
 #define SPARKLER_BURN_S 30.0f           /**< From the first sparks to the end. */
 
+#define SPARKLER_ZOOM_MIN 0.5f
+#define SPARKLER_ZOOM_MAX 2.5f
+
 #define SPARKLER_MAX_SPARKS 700
 #define SPARKLER_MAX_LINES SPARKLER_MAX_SPARKS
 #define SPARKLER_GLOW_STEPS 256
@@ -46,6 +49,8 @@ typedef struct {
 typedef struct {
     float right[3], top[3], out[3];     /**< Screen axes in the world. */
     float cam[3];
+    float zoom;
+    float focus_z;                      /**< Height shown at the screen centre. */
     float light[3], half[3];            /**< Fixed studio light, relative to the screen. */
     float head_x, head_y, head_scale;   /**< Projected burning point. */
     float glow;                         /**< Halo strength, 0..1. */
@@ -55,6 +60,7 @@ typedef struct {
 typedef struct {
     sparkler_phase_t phase;
     bool paused;                        /**< Time stands still; the view still turns. */
+    float zoom;
     float phase_time;                   /**< Seconds in the current phase. */
     float head_z;                       /**< Height of the burning point. */
     float flicker;
@@ -74,8 +80,14 @@ typedef struct {
 
 void sparkler_init(sparkler_t *s, uint32_t seed);
 
-/** Light a fresh sparkler, pause a burning one, restart a paused or spent one from the top. */
+/** Light a fresh sparkler, pause or resume a burning one, restart a spent one. */
 void sparkler_tap(sparkler_t *s);
+
+/** Light a new sparkler and reset the zoom. */
+void sparkler_restart(sparkler_t *s);
+
+/** Multiply the zoom, limited to SPARKLER_ZOOM_MIN..MAX. */
+void sparkler_zoom_by(sparkler_t *s, float factor);
 
 /** Advance by dt seconds. The axes are the screen's right, top and outward
  * directions in a world frame whose z component points up. */
