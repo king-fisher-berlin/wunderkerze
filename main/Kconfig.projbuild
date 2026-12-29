@@ -1,0 +1,5 @@
+menu "Wunderkerze"
+    config WUNDERKERZE_AUTOSTART
+        bool "Light the sparkler without a tap (bench test)"
+        default n
+endmenu

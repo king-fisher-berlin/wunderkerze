@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(sparkler_test_host C)
+set(CMAKE_C_STANDARD 11)
+add_executable(sparkler_demo demo.c ../sparkler.c ../sparkler_render.c ../sparkler_sound.c)
+target_include_directories(sparkler_demo PRIVATE ../include ../priv)
+target_compile_options(sparkler_demo PRIVATE -O2 -g -Wall -Wextra -ffast-math -fsanitize=address,undefined)
+target_link_options(sparkler_demo PRIVATE -fsanitize=address,undefined)
+target_link_libraries(sparkler_demo PRIVATE m)
